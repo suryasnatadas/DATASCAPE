@@ -173,6 +173,76 @@ This works for CSV/Excel/JSON tabular data (row positions), text data (word/toke
 character positions), and JSON hierarchies (numeric-leaf encounter order), and it
 survives category-aware extraction in `core/category_extractor.py`.
 
+## Phase 2 — Unified Generator Configuration and Output Contract
+
+DATASCAPE now exposes a shared interface between its data processing, artistic
+mapping and generators, laying the groundwork for the 3D Art DNA feature
+(2D artwork → 3D conversion → Art DNA inspection).
+
+### `GeneratorConfig` (`core/generator_config.py`)
+
+Every generator can now be driven by a single configuration object instead of
+scattered arguments. It holds:
+
+* Generator type/name, canvas width & height, random seed
+* Colour palette and rendering settings (palette choice, texture grain,
+  vignette strength)
+* Generator-specific parameters (`custom_settings`)
+* Data and feature-mapping settings (`data_category`, `feature_mapping`)
+* Segment processing settings (`segment_processing`, for future 3D work)
+
+Sensible defaults are provided for every field, and values are validated
+(raises `ValueError` on invalid input). The same seed + configuration + data
+signature always reproduces the same artwork.
+
+```python
+from core.generator_config import GeneratorConfig
+from generators.flow_field import FlowFieldGenerator
+
+config = GeneratorConfig(
+    generator_type="flow_field",
+    width=1200,
+    height=1200,
+    seed=42,
+    palette="obsidian_gold",
+)
+```
+
+### `GeneratorOutput` (`core/generator_config.py`)
+
+Generators produce a standard output structure:
+
+1. **colour image** — always present (PIL RGB image).
+2. **height map** — `None` in Phase 2 (no current generator produces a
+   meaningful full-canvas elevation map; never fabricated).
+3. **segment ID map** — `None` in Phase 2 (no current generator assigns
+   meaningful per-pixel segment ownership; never fabricated).
+4. **generation metadata** — always present (generator name/type, seed,
+   dimensions, palette, data source, config hash, timestamp, outputs present).
+
+```python
+from core.generator_config import GeneratorConfig, canvas_to_output
+
+config = GeneratorConfig(seed=7, width=300, height=300)
+output = generator.generate_with_config(config, signature)
+output.validate()  # checks dimension consistency
+```
+
+### Generator integration
+
+`generators/base_generator.py` now offers `generate_with_config(config,
+signature)`, a single-config entry point that wraps the existing
+`generate(signature, params, width, height)` — so legacy behaviour and all
+existing visual output are preserved unchanged. Every generator inherits it,
+so no generator had to be rewritten.
+
+### Height map / segment ID map status
+
+Per the Phase 2 constraints, no fake or placeholder height maps or segment ID
+maps are produced. `height_map` and `segment_id_map` are intentionally `None`
+until a generator can provide them meaningfully (landscape/portrait and
+voronoi/network are the natural future candidates).
+
 ## License
 
 Internal project — no external AI models or services are used.

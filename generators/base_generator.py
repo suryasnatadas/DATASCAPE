@@ -4,12 +4,19 @@ Standard interface that all procedural art generators implement.
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
 import numpy as np
 
 from core.data_signature import DataSignature
 from core.artistic_mapper import VisualParameters
 from rendering.canvas import Canvas
+
+from core.generator_config import (
+    GeneratorConfig,
+    GeneratorOutput,
+    canvas_to_output,
+    config_to_visual_parameters,
+)
 
 
 class BaseArtGenerator(ABC):
@@ -48,6 +55,54 @@ class BaseArtGenerator(ABC):
         Returns a Canvas instance ready for display, layering, or export.
         """
         pass
+
+    # ------------------------------------------------------------------ new single-config entry point
+    def generate_with_config(
+        self,
+        config: GeneratorConfig,
+        signature: DataSignature
+    ) -> GeneratorOutput:
+        """
+        Generate artwork from a single unified :class:`GeneratorConfig`.
+
+        This is the Phase 2 entry point every generator should eventually use.
+        It translates the config into :class:`core.artistic_mapper.VisualParameters`
+        via :func:`core.generator_config.config_to_visual_parameters`, delegates
+        to the existing :meth:`generate`, and wraps the resulting
+        :class:`~rendering.canvas.Canvas` in a :class:`GeneratorOutput`.
+
+        Default implementation: preserves existing visual behaviour exactly,
+        producing only the colour image + metadata parts of the output contract
+        (height map and segment id map are ``None`` because no current
+        generator can provide them meaningfully).
+
+        Parameters
+        ----------
+        config:
+            Unified generator configuration (dimensions, seed, palette, ...).
+        signature:
+            Normalised data signature driving the artwork.
+
+        Returns
+        -------
+        GeneratorOutput
+            Colour image (always), generation metadata (always), and no
+            height map / segment id map in this base implementation.
+        """
+        params = config_to_visual_parameters(config, signature)
+        canvas = self.generate(
+            signature,
+            params,
+            width=config.width,
+            height=config.height,
+        )
+        return canvas_to_output(
+            canvas,
+            config=config,
+            signature=signature,
+            height_map=None,
+            segment_id_map=None,
+        )
 
     @staticmethod
     def apply_symmetry(
