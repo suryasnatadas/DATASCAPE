@@ -73,7 +73,11 @@ class FeatureExtractor:
         numeric_cols = list(df.select_dtypes(include=["number"]).columns)
         categorical_cols = [c for c in df.columns if c not in numeric_cols]
 
+        # Preserve original row positions from the DataFrame index (source traceability)
+        original_row_positions = [int(i) for i in df.index]
+
         # If no numeric columns exist, synthesize them from categorical frequencies / string lengths
+        filter_log: List[str] = []
         if not numeric_cols:
             df_work = pd.DataFrame()
             for c in categorical_cols:
@@ -84,6 +88,19 @@ class FeatureExtractor:
         else:
             df_work = df[numeric_cols].copy()
 
+        # Track missing/invalid positions before cleaning so traceability is never
+        # silently lost. Rows that are missing are filled (not dropped) so that the
+        # derived series keeps its alignment with the source rows.
+        nan_mask = df_work.isna().any(axis=1)
+        inf_mask = df_work.replace([np.inf, -np.inf], np.nan).isna().any(axis=1)
+        missing_mask = nan_mask | inf_mask
+        missing_positions = [int(i) for i in df_work.index[missing_mask]]
+        if missing_positions:
+            filter_log.append(
+                f"Filled {len(missing_positions)} missing/invalid row(s) (source positions "
+                f"{missing_positions}) by forward/backward fill."
+            )
+
         # Clean NaNs and Infinities
         df_work = df_work.replace([np.inf, -np.inf], np.nan).ffill().bfill().fillna(0.0)
 
@@ -93,17 +110,30 @@ class FeatureExtractor:
         primary_col = sorted_cols[0]
         secondary_col = sorted_cols[1] if len(sorted_cols) > 1 else None
 
+        # primary_raw / secondary_raw stay aligned with df_work.index (original source rows)
         primary_raw = df_work[primary_col].to_numpy(dtype=np.float64)
         secondary_raw = df_work[secondary_col].to_numpy(dtype=np.float64) if secondary_col else None
 
         # Normalized primary series [0.0, 1.0] resampled to target size
         primary_norm = DataNormalizer.robust_scale(primary_raw)
-        primary_resampled = DataNormalizer.resample_series(primary_norm, target_size)
+        primary_resampled, primary_pos_map = DataNormalizer.resample_series(
+            primary_norm, target_size, return_positions=True
+        )
+        # Map resampled positions back to original source row positions.
+        primary_source_positions = [
+            int(original_row_positions[p]) for p in primary_pos_map.values()
+        ]
 
         secondary_resampled = None
+        secondary_source_positions: List[int] = []
         if secondary_raw is not None:
             sec_norm = DataNormalizer.robust_scale(secondary_raw)
-            secondary_resampled = DataNormalizer.resample_series(sec_norm, target_size)
+            secondary_resampled, sec_pos_map = DataNormalizer.resample_series(
+                sec_norm, target_size, return_positions=True
+            )
+            secondary_source_positions = [
+                int(original_row_positions[p]) for p in sec_pos_map.values()
+            ]
 
         # Compute core statistical metrics on primary series
         mean_val = float(np.mean(primary_norm))
@@ -177,14 +207,39 @@ class FeatureExtractor:
                 "secondary_column": secondary_col,
                 "numeric_columns_count": len(numeric_cols),
                 "categorical_columns_count": len(categorical_cols),
-            }
+            },
+            # Traceability: map derived series back to original source rows
+            source_positions={
+                "primary_series": primary_source_positions,
+                **(
+                    {"secondary_series": secondary_source_positions}
+                    if secondary_source_positions
+                    else {}
+                ),
+            },
+            segment_refs={
+                "primary_series": f"column '{primary_col}' of '{data.source_name}'",
+                **(
+                    {"secondary_series": f"column '{secondary_col}' of '{data.source_name}'"}
+                    if secondary_col
+                    else {}
+                ),
+            },
+            missing_positions=missing_positions,
+            filter_log=filter_log,
         )
 
     @classmethod
     def _extract_text(cls, data: LoadedData, target_size: int) -> DataSignature:
-        """Extract statistical rhythms, character frequencies, and word entropy from text."""
+        """Extract statistical rhythms, character frequencies, and word entropy from text.
+
+        Word/token positions are preserved so each derived feature can be traced back
+        to its source token in the original text.
+        """
         text = data.raw_text or ""
         words = re.findall(r"\b[A-Za-z]+\b", text.lower())
+        # Record the character start position of each word in the original text
+        word_positions = [m.start() for m in re.finditer(r"\b[A-Za-z]+\b", text.lower())]
         chars = [c.lower() for c in text if c.isalpha()]
 
         char_count = len(text)
@@ -196,16 +251,23 @@ class FeatureExtractor:
         # Word lengths trajectory as primary series
         word_lengths = np.array([len(w) for w in words], dtype=np.float64)
         word_lengths_norm = DataNormalizer.robust_scale(word_lengths)
-        primary_resampled = DataNormalizer.resample_series(word_lengths_norm, target_size)
+        primary_resampled, primary_pos_map = DataNormalizer.resample_series(
+            word_lengths_norm, target_size, return_positions=True
+        )
+        primary_source_positions = [int(word_positions[p]) for p in primary_pos_map.values()]
 
         # Sentence lengths as secondary series
         sentences = re.split(r"[.!?]+", text)
         sentence_lengths = np.array([len(s.split()) for s in sentences if s.strip()], dtype=np.float64)
         if len(sentence_lengths) > 1:
             sent_norm = DataNormalizer.robust_scale(sentence_lengths)
-            secondary_resampled = DataNormalizer.resample_series(sent_norm, target_size)
+            secondary_resampled, sec_pos_map = DataNormalizer.resample_series(
+                sent_norm, target_size, return_positions=True
+            )
+            secondary_source_positions = [int(p) for p in sec_pos_map.values()]
         else:
             secondary_resampled = None
+            secondary_source_positions: List[int] = []
 
         # Character frequency distribution
         char_freq: Dict[str, int] = {}
@@ -260,14 +322,39 @@ class FeatureExtractor:
                 "character_count": char_count,
                 "sentence_count": len(sentences),
                 "vocabulary_size": len(word_freq)
-            }
+            },
+            # Traceability: map derived series back to source token positions
+            source_positions={
+                "primary_series": primary_source_positions,
+                **(
+                    {"secondary_series": secondary_source_positions}
+                    if secondary_source_positions
+                    else {}
+                ),
+            },
+            segment_refs={
+                "primary_series": f"words of '{data.source_name}' (character positions)",
+                **(
+                    {"secondary_series": f"sentences of '{data.source_name}' (token positions)"}
+                    if secondary_source_positions
+                    else {}
+                ),
+            },
+            missing_positions=[],
+            filter_log=["Text extraction preserved all source token positions."],
         )
 
     @classmethod
     def _extract_json_hierarchy(cls, data: LoadedData, target_size: int) -> DataSignature:
-        """Extract structural metrics from arbitrary nested JSON trees."""
+        """Extract structural metrics from arbitrary nested JSON trees.
+
+        Numeric leaf positions are recorded during the tree walk so traceability
+        references the original JSON leaf each value came from.
+        """
         obj = data.raw_json
         numeric_values: List[float] = []
+        numeric_positions: List[int] = []  # encounter order index per numeric leaf
+        leaf_counter = [0]
 
         def _walk(curr: Any, depth: int) -> int:
             max_depth = depth
@@ -279,16 +366,22 @@ class FeatureExtractor:
                     max_depth = max(max_depth, _walk(item, depth + 1))
             elif isinstance(curr, (int, float)) and not isinstance(curr, bool):
                 numeric_values.append(float(curr))
+                numeric_positions.append(leaf_counter[0])
+                leaf_counter[0] += 1
             return max_depth
 
         tree_depth = _walk(obj, 1)
 
         if not numeric_values:
             numeric_values = [float(i) for i in range(100)]
+            numeric_positions = list(range(100))
 
         arr = np.array(numeric_values, dtype=np.float64)
         norm_arr = DataNormalizer.robust_scale(arr)
-        primary_resampled = DataNormalizer.resample_series(norm_arr, target_size)
+        primary_resampled, primary_pos_map = DataNormalizer.resample_series(
+            norm_arr, target_size, return_positions=True
+        )
+        primary_source_positions = [int(numeric_positions[p]) for p in primary_pos_map.values()]
 
         norm_entropy = cls._compute_entropy(primary_resampled)
         periodicity = cls._compute_periodicity(primary_resampled)
@@ -314,7 +407,15 @@ class FeatureExtractor:
             secondary_series=None,
             distribution_quantiles=[float(q) for q in np.quantile(primary_resampled, [0.1, 0.25, 0.5, 0.75, 0.9])],
             category_weights={},
-            raw_summary={"tree_depth": tree_depth, "extracted_numeric_count": len(numeric_values)}
+            raw_summary={"tree_depth": tree_depth, "extracted_numeric_count": len(numeric_values)},
+            source_positions={
+                "primary_series": primary_source_positions,
+            },
+            segment_refs={
+                "primary_series": f"numeric leaves of '{data.source_name}' (encounter order)",
+            },
+            missing_positions=[],
+            filter_log=["JSON hierarchy walk preserved numeric leaf encounter order."],
         )
 
     @classmethod

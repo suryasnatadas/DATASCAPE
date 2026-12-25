@@ -15,6 +15,8 @@ prompt-based AI, no external image-generation services.
    (mean, volatility, entropy, periodicity, correlation, sparsity, …)
    and normalize them into a standardized `DataSignature`
    (`core/feature_extractor.py`, `core/normalizer.py`).
+   Original row / token positions are preserved through extraction so every
+   derived value can be traced back to its source (see **Data Traceability** below).
 3. **Map** — Translate data features into visual parameters (density, turbulence,
    line width, opacity, symmetry, colour palette) via a rule-based
    `ArtisticMapper` (`core/artistic_mapper.py`).
@@ -146,6 +148,30 @@ canvas.save("outputs/my_artwork.png")
 ```bash
 pytest tests/
 ```
+
+## Data Traceability
+
+Phase 1 (Traceable Data Foundation) preserves source positions throughout the
+pipeline so no derived value loses its link to the original data:
+
+* **`DataNormalizer.resample_series(..., return_positions=True)`** returns a
+  `position_map` mapping each resampled output index back to the index it was
+  drawn from in the input array.
+* **`DataSignature.source_positions`** maps each derived series (e.g.
+  `primary_series`, `secondary_series`) to a list of original source row / token
+  positions, one per output element.
+* **`DataSignature.segment_refs`** holds human-readable source-segment references
+  (column name, word positions, page number, …).
+* **`DataSignature.missing_positions`** records original rows that were missing or
+  invalid and filled during cleaning, so they are never silently dropped.
+* **`DataSignature.filter_log`** logs transformations/filters applied during
+  extraction.
+* **`DataSignature.traceability_report()`** returns a full debugging/inspection
+  report of all traceability fields.
+
+This works for CSV/Excel/JSON tabular data (row positions), text data (word/token
+character positions), and JSON hierarchies (numeric-leaf encounter order), and it
+survives category-aware extraction in `core/category_extractor.py`.
 
 ## License
 

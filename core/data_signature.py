@@ -4,7 +4,7 @@ Universal contract between data extraction and procedural art generation.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 import numpy as np
 
 
@@ -24,6 +24,24 @@ class DataSignature:
     category: Optional[str] = None  # input category key, e.g. 'financial_market', 'weather_environmental'
     row_count: int = 0
     col_count: int = 0
+
+    # ------------------------------------------------------------------ traceability
+    # Maps a derived series name (e.g. "primary_series") to a list of original
+    # row positions that each output element was traced back to. Length matches
+    # the series length so every generated value can be traced to a source row.
+    source_positions: Dict[str, List[int]] = field(default_factory=dict)
+
+    # Human-readable source-segment references for each derived series
+    # (e.g. column name, page number, word index range).
+    segment_refs: Dict[str, str] = field(default_factory=dict)
+
+    # Original row positions that were missing/invalid and dropped from the
+    # derived series. Preserved so downstream code never silently loses them.
+    missing_positions: List[int] = field(default_factory=list)
+
+    # Human-readable log of transformations/filters applied during extraction
+    # (e.g. "filled 3 NaN values in column 'Close' by forward-fill").
+    filter_log: List[str] = field(default_factory=list)
     feature_names: List[str] = field(default_factory=list)
 
     # Core normalized statistical metrics [0.0, 1.0]
@@ -69,5 +87,25 @@ class DataSignature:
             "kurtosis": round(self.kurtosis, 4),
             "skewness": round(self.skewness, 4),
             "sparsity": round(self.sparsity, 4),
-            "correlation_strength": round(self.correlation_strength, 4)
+            "correlation_strength": round(self.correlation_strength, 4),
+            "traceable_series": list(self.source_positions.keys()),
+            "missing_count": len(self.missing_positions),
+        }
+
+    def traceability_report(self) -> Dict[str, Any]:
+        """Return a detailed traceability report for debugging and UI inspection."""
+        return {
+            "source_name": self.source_name,
+            "data_type": self.data_type,
+            "category": self.category,
+            "row_count": self.row_count,
+            "col_count": self.col_count,
+            "series_positions": {
+                series: {"positions": positions, "length": len(positions)}
+                for series, positions in self.source_positions.items()
+            },
+            "segment_refs": dict(self.segment_refs),
+            "missing_positions": list(self.missing_positions),
+            "missing_count": len(self.missing_positions),
+            "filter_log": list(self.filter_log),
         }
