@@ -1,0 +1,18 @@
+# DATASCAPE Dependencies
+numpy>=1.26.0
+pandas>=2.2.0
+openpyxl>=3.1.2
+pillow>=10.2.0
+scipy>=1.12.0
+matplotlib>=3.8.0
+shapely>=2.0.3
+opencv-python>=4.9.0.80
+streamlit>=1.32.0
+pytest>=8.0.0
+
+# Media (image / PDF) extraction support
+pdfplumber>=0.11.0      # text + table extraction from digitally generated PDFs
+pypdf>=4.0.0            # PDF page-count fallback / low-level PDF reading
+pypdfium2>=4.0.0        # PDF page rendering (visual features + OCR on scanned pages)
+pytesseract>=0.3.1      # OCR text/number extraction (requires the tesseract-ocr system binary)
+

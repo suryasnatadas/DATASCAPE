@@ -1,0 +1,152 @@
+# DATASCAPE — Universal Data-Driven Generative Art Engine
+
+DATASCAPE transforms ordinary datasets into original, museum-grade digital artwork.
+It is a **strictly algorithmic and procedural** generative art studio: every line,
+curve, and particle is computed from pure mathematics — no diffusion models, no
+prompt-based AI, no external image-generation services.
+
+> **"Data is the source. Mathematics is the language. Algorithms are the artists.
+> The output is art."**
+
+## How it works
+
+1. **Ingest** — Load CSV, Excel, JSON, or TXT datasets (`core/data_loader.py`).
+2. **Extract** — Compute statistical, structural, and rhythmic features
+   (mean, volatility, entropy, periodicity, correlation, sparsity, …)
+   and normalize them into a standardized `DataSignature`
+   (`core/feature_extractor.py`, `core/normalizer.py`).
+3. **Map** — Translate data features into visual parameters (density, turbulence,
+   line width, opacity, symmetry, colour palette) via a rule-based
+   `ArtisticMapper` (`core/artistic_mapper.py`).
+4. **Generate** — Render artwork deterministically with procedural algorithms
+   (`generators/`): flow fields, strange attractors, Mandelbrot/Julia fractals,
+   geometric harmonographs, particle systems, Voronoi mosaics, landscapes,
+   and algorithmic portraits.
+5. **Export** — Save high-resolution PNGs with embedded generation metadata
+   (`rendering/export.py`), with optional procedural textures
+   (`rendering/texture_engine.py`).
+
+A fixed dataset + configuration + random seed always reproduces the same
+artwork.
+
+## Project structure
+
+```
+DATASCAPE/
+├── app.py                 # Streamlit application entrypoint
+├── requirements.txt       # Python dependencies
+├── README.md              # This file
+│
+├── core/                  # Data processing & mapping
+│   ├── data_loader.py     # CSV / Excel / JSON / TXT ingestion
+│   ├── data_signature.py  # Normalized data representation
+│   ├── feature_extractor.py
+│   ├── normalizer.py      # Robust [0,1] scaling & resampling
+│   └── artistic_mapper.py # Data -> visual parameter mapping
+│
+├── generators/            # Procedural art algorithms
+│   ├── base_generator.py  # Abstract base interface
+│   ├── flow_field.py      # Vector field streamlines
+│   ├── strange_attractor.py
+│   ├── fractal_art.py     # Mandelbrot / Julia sets
+│   ├── geometric_art.py   # Harmonograph / spirograph rosettes
+│   ├── particle_art.py    # Data-driven particle swarm
+│   ├── voronoi_art.py     # Crystalline geometric mosaics
+│   ├── landscape_generator.py
+│   └── portrait_generator.py
+│
+├── rendering/             # Canvas, colour & export
+│   ├── canvas.py          # Normalized-coordinate drawing engine
+│   ├── color_palette.py   # Curated + data-driven palettes
+│   ├── texture_engine.py  # Perlin & marble procedural textures
+│   └── export.py          # High-res PNG + metadata
+│
+├── ui/                    # Streamlit interface
+│   ├── home.py            # Landing / exhibition page
+│   ├── studio.py          # Art studio workspace
+│   └── gallery.py         # Saved artwork archive
+│
+├── assets/samples/        # Curated sample datasets
+├── outputs/               # Generated artwork
+└── tests/                 # Unit tests (pytest)
+```
+
+## Technology stack
+
+- Python 3.12+
+- NumPy, Pandas — numerical calculations & data processing
+- Pillow — procedural image creation & manipulation
+- SciPy — scientific algorithms (Voronoi, Delaunay)
+- Matplotlib, Shapely, OpenCV — available for future extensions
+- Streamlit — user interface
+- pytest — testing
+
+## Installation
+
+```bash
+# Create a virtual environment (recommended)
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+
+# Install dependencies
+pip install -r requirements.txt
+```
+
+## Running the app
+
+```bash
+streamlit run app.py
+```
+
+The app opens three sections:
+
+- **Home / Exhibition** — project introduction and curated showcase
+- **Art Studio** — upload a dataset, choose an algorithm, customize parameters,
+  generate artwork, and export at high resolution
+- **Gallery** — browse previously saved artworks with full provenance
+
+## Generating artwork programmatically
+
+```python
+from pathlib import Path
+from core.data_loader import DataLoader
+from core.feature_extractor import FeatureExtractor
+from core.artistic_mapper import ArtisticMapper
+from generators.flow_field import FlowFieldGenerator
+
+# 1. Load data
+loaded = DataLoader.load("assets/samples/market_volatility.csv")
+
+# 2. Extract signature
+signature = FeatureExtractor.extract(loaded)
+
+# 3. Map to visual parameters
+params = ArtisticMapper.map_to_visuals(signature, palette_choice="obsidian_gold", seed=42)
+
+# 4. Generate artwork
+canvas = FlowFieldGenerator().generate(signature, params, width=1200, height=1200)
+canvas.save("outputs/my_artwork.png")
+```
+
+## Key design principles
+
+- **No AI image generation.** All artwork is produced by deterministic mathematical
+  algorithms implemented in Python.
+- **Deterministic reproduction.** The same data, settings, and seed yield identical
+  pixels every time.
+- **Resolution-independent.** The canvas and generators operate in normalized
+  `[0, 1]` coordinate space, so artwork scales to any resolution (4K, 8K) without
+  breaking geometry.
+- **Modular.** Data loading, feature extraction, mapping, generation, and rendering
+  are cleanly separated so new data sources or art algorithms can be added without
+  rewriting the system.
+
+## Running tests
+
+```bash
+pytest tests/
+```
+
+## License
+
+Internal project — no external AI models or services are used.
