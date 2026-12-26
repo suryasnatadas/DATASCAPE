@@ -438,6 +438,102 @@ shaded.save("outputs/my_artwork_shaded.png")
   meshes, GLB/STL export and interactive viewing are planned for a later
   phase.
 
+## Phase 6 — PyVista 3D Scenes and Mesh Generation
+
+DATASCAPE can now convert existing height maps into real 3D meshes using
+PyVista, producing a deterministic 3D scene representation of generated
+artwork. This is purely a mesh-generation step: there is no interactive
+viewer, no GLB/STL export, and no website changes in this phase.
+
+### How it works
+
+A height map (a 2D grid of elevation values from Landscape or Portrait) becomes
+a 3D surface:
+
+* Each pixel becomes a point in 3D space. `x` and `y` come from the pixel's
+  column and row; `z` comes from its elevation.
+* PyVista connects those points into a continuous surface mesh, so higher
+  elevations rise up and flat areas stay level.
+* The artwork's RGB colours are copied onto the matching mesh vertices, so the
+  surface carries the original artwork.
+* Segment IDs (Voronoi cells, Network node territories) are also copied onto
+  vertices where available, linking mesh regions back to their original owners.
+
+### Coordinate system
+
+* `x`, `y` span the canvas in pixel units (columns and rows).
+* `z` spans `[0, z_scale × min(width, height)]`, so depth is proportional to
+  the shorter canvas side — noticeable but never excessively exaggerated.
+* Default `z_scale = 0.25`; configurable through `MeshConfig`.
+
+### Usage
+
+```python
+from core.generator_config import GeneratorConfig
+from generators.landscape_generator import LandscapeGenerator
+from rendering.mesh_generator import build_3d_scene, MeshConfig
+
+config = GeneratorConfig(
+    generator_type="landscape",
+    generator_name="Landscape",
+    width=1200,
+    height=1200,
+    seed=42,
+)
+output = LandscapeGenerator().generate_with_config(config, signature)
+
+# Build the 3D scene (headless — no viewer window).
+scene = build_3d_scene(
+    output,
+    config=MeshConfig(resolution=256, max_resolution=512, z_scale=0.25),
+)
+
+mesh = scene["mesh"]  # a pyvista.PolyData, or None if no height map
+if scene["mesh_present"]:
+    print("mesh points:", scene["n_points"])
+    print("bounds:", scene["bounds"])
+```
+
+### Behaviour guarantees
+
+* **Optional dependency:** PyVista and VTK are not required for normal 2D
+  DATASCAPE operation. Install them only when you need 3D meshes (see
+  **Installation** below). Without them, `build_mesh_from_height_map` and
+  `build_3d_scene` return `None` safely and all 2D functionality is unchanged.
+* **Original preserved:** mesh generation never modifies the original colour
+  image, height map, segment ID map, or Art DNA recipe.
+* **Missing height map:** generators without one (Voronoi, Network, abstract
+  generators) yield `mesh = None` — no crash, no fabricated geometry.
+* **Invalid height maps:** NaN / infinity values are sanitized into a valid
+  flat mesh rather than crashing.
+* **Flat height maps:** produce a valid zero-relief mesh.
+* **Deterministic:** same inputs and config always produce identical mesh
+  points — no random numbers are used.
+* **Resolution capped:** downsampling keeps meshes within `max_resolution`
+  (default 512 per axis; default target 256 per axis) to bound memory usage.
+* **Headless:** no Plotter, no rendering window, no browser — suitable for CI
+  and for future browser-based components.
+
+### Installation (3D support only)
+
+PyVista and VTK are large optional dependencies (~100+ MB for VTK) and are not
+part of the default installation.
+
+```bash
+# Inside the project virtual environment:
+pip install -r requirements-3d.txt
+```
+
+This installs `pyvista==0.49.3` and `vtk==9.7.3`, tested on Python 3.12 /
+Windows 11. Headless mode is used automatically (`pyvista.OFF_SCREEN`), so no
+display or OpenGL viewer is required to build meshes.
+
+### What is NOT included in Phase 6
+
+Interactive website 3D viewing, browser-based rotation/inspection, GLB/STL
+export, gallery or studio redesign, and unrelated generator changes belong to
+later phases.
+
 ## License
 
 Internal project — no external AI models or services are used.

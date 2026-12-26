@@ -1,0 +1,10 @@
+# Optional 3D dependencies for DATASCAPE Phase 6 (PyVista 3D Scenes).
+# These are NOT required for normal 2D DATASCAPE operation.
+# Install only when you need 3D mesh generation:
+#
+#     pip install -r requirements-3d.txt
+#
+# (From the project root, inside the project virtual environment.)
+
+pyvista==0.49.3
+vtk==9.7.3
