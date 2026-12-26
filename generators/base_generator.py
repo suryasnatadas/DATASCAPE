@@ -60,7 +60,9 @@ class BaseArtGenerator(ABC):
     def generate_with_config(
         self,
         config: GeneratorConfig,
-        signature: DataSignature
+        signature: DataSignature,
+        height_map: Optional[np.ndarray] = None,
+        segment_id_map: Optional[np.ndarray] = None,
     ) -> GeneratorOutput:
         """
         Generate artwork from a single unified :class:`GeneratorConfig`.
@@ -76,18 +78,28 @@ class BaseArtGenerator(ABC):
         (height map and segment id map are ``None`` because no current
         generator can provide them meaningfully).
 
+        Subclasses that can produce meaningful height maps or segment ID maps
+        override this method and pass real arrays via ``height_map`` and
+        ``segment_id_map``.
+
         Parameters
         ----------
         config:
             Unified generator configuration (dimensions, seed, palette, ...).
         signature:
             Normalised data signature driving the artwork.
+        height_map:
+            Optional 2D float array of shape ``(height, width)`` with values in
+            ``[0.0, 1.0]`` representing per-pixel elevation. ``None`` by default.
+        segment_id_map:
+            Optional 2D integer array of shape ``(height, width)`` assigning each
+            pixel to a segment/owner id. ``None`` by default.
 
         Returns
         -------
         GeneratorOutput
-            Colour image (always), generation metadata (always), and no
-            height map / segment id map in this base implementation.
+            Colour image (always), generation metadata (always), plus any
+            height map / segment id map supplied by the subclass.
         """
         params = config_to_visual_parameters(config, signature)
         canvas = self.generate(
@@ -100,8 +112,8 @@ class BaseArtGenerator(ABC):
             canvas,
             config=config,
             signature=signature,
-            height_map=None,
-            segment_id_map=None,
+            height_map=height_map,
+            segment_id_map=segment_id_map,
         )
 
     @staticmethod

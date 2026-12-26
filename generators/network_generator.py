@@ -15,11 +15,12 @@ Data signature mapping:
 
 from __future__ import annotations
 
-from typing import List, Tuple
+from typing import List, Tuple, Optional
 import numpy as np
 
 from core.data_signature import DataSignature
 from core.artistic_mapper import VisualParameters
+from core.generator_config import GeneratorConfig, GeneratorOutput, canvas_to_output, config_to_visual_parameters
 from rendering.canvas import Canvas
 from .base_generator import BaseArtGenerator
 
@@ -192,3 +193,108 @@ class NetworkGenerator(BaseArtGenerator):
         canvas.apply_vignette(strength=params.vignette_strength)
 
         return canvas
+
+    # ------------------------------------------------------------------ segment id map
+    def compute_segment_id_map(
+        self,
+        signature: DataSignature,
+        params: VisualParameters,
+        width: int,
+        height: int,
+    ) -> np.ndarray:
+        """
+        Compute a genuine per-pixel segment ownership map from node positions.
+
+        Each pixel is assigned the id of the nearest node (the relationship
+        node whose territory contains that pixel). Node positions come from the
+        same deterministic spiral + jitter layout used by ``generate``, so the
+        mapping is stable for a fixed seed + data signature.
+
+        Returns
+        -------
+        np.ndarray
+            Int32 array of shape ``(height, width)``. Each entry is the node
+            (segment) id owning that pixel, in ``[0, n_nodes)``.
+        """
+        rng = np.random.default_rng(params.seed)
+        matrix = signature.correlation_matrix
+        primary = signature.primary_series
+
+        # Rebuild the same deterministic node layout as generate().
+        if matrix is not None:
+            n_nodes = matrix.shape[0]
+        else:
+            n_nodes = int(np.clip(params.density // 100, 8, 40))
+
+        positions: List[Tuple[float, float]] = []
+        spiral_turns = 1.5 + signature.periodicity * 3.0
+        for i in range(n_nodes):
+            t = i / float(max(n_nodes - 1, 1))
+            r = 0.12 + 0.42 * np.sqrt(t)
+            angle = t * spiral_turns * 2.0 * np.pi + signature.mean * np.pi
+            x = 0.5 + r * np.cos(angle)
+            y = 0.5 + r * np.sin(angle)
+            jitter = 0.03 + signature.volatility * 0.05
+            x += rng.normal(0, jitter)
+            y += rng.normal(0, jitter)
+            positions.append((float(np.clip(x, 0.03, 0.97)), float(np.clip(y, 0.03, 0.97))))
+
+        nodes_arr = np.array(positions)  # shape (n_nodes, 2)
+
+        # For each pixel, find the nearest node. That node's index is the
+        # segment id owning the pixel.
+        yy, xx = np.mgrid[0:height, 0:width]
+        px_norm = xx / max(width - 1, 1)
+        py_norm = yy / max(height - 1, 1)
+
+        segment_id_map = np.zeros((height, width), dtype=np.int32)
+
+        chunk = max(1, 4_000_000 // max(width, 1))
+        flat_px = px_norm.ravel()
+        flat_py = py_norm.ravel()
+        for start in range(0, flat_px.size, chunk):
+            end = min(start + chunk, flat_px.size)
+            query = np.stack([flat_px[start:end], flat_py[start:end]], axis=1)
+            diff = query[:, None, :] - nodes_arr[None, :, :]
+            dist = np.sum(diff * diff, axis=2)
+            nearest = np.argmin(dist, axis=1)
+            segment_id_map.ravel()[start:end] = nearest
+
+        return segment_id_map
+
+    def generate_with_config(
+        self,
+        config: GeneratorConfig,
+        signature: DataSignature,
+        height_map: Optional[np.ndarray] = None,
+        segment_id_map: Optional[np.ndarray] = None,
+    ) -> GeneratorOutput:
+        """
+        Generate a network landscape with a genuine segment ID map.
+
+        Each pixel is labelled with the id of the nearest relationship node
+        (that node's territory), derived from the generator's own node layout
+        — not fabricated.
+        """
+        if segment_id_map is None:
+            segment_id_map = self.compute_segment_id_map(
+                signature,
+                config_to_visual_parameters(config, signature),
+                config.width,
+                config.height,
+            )
+
+        params = config_to_visual_parameters(config, signature)
+        canvas = self.generate(
+            signature,
+            params,
+            width=config.width,
+            height=config.height,
+        )
+        return canvas_to_output(
+            canvas,
+            config=config,
+            signature=signature,
+            height_map=None,
+            segment_id_map=segment_id_map,
+        )

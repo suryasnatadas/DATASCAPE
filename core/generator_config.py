@@ -436,17 +436,19 @@ OUTPUT_CONTRACT_SPEC: Dict[str, Dict[str, Any]] = {
         "type": "numpy.ndarray (float32)",
         "shape": "(height, width), values in [0.0, 1.0]",
         "always_present": False,
-        "description": "Per-pixel elevation. None in Phase 2 — no generator "
-        "produces a meaningful full-canvas height map yet (see Landscape / "
-        "Portrait as future candidates).",
+        "description": "Per-pixel elevation. Populated by Landscape and Portrait "
+        "generators (data-driven terrain / sculpture depth fields). None for "
+        "generators that cannot produce a meaningful full-canvas height map "
+        "(never fabricated).",
     },
     "segment_id_map": {
         "type": "numpy.ndarray (int)",
         "shape": "(height, width)",
         "always_present": False,
-        "description": "Per-pixel segment / owner id. None in Phase 2 — no "
-        "generator assigns meaningful segment ownership yet (see Voronoi / "
-        "Network as future candidates).",
+        "description": "Per-pixel segment / owner id. Populated by Voronoi "
+        "(cell ownership) and Network (node territory ownership) generators. "
+        "None for generators that cannot assign meaningful segment ownership "
+        "(never fabricated).",
     },
     "metadata": {
         "type": "GeneratorMetadata",

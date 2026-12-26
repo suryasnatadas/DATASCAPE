@@ -4,11 +4,17 @@ Generates atmospheric fractal mountain ridges, celestial bodies, and aerial dept
 where topographic elevations and atmospheric conditions are sculpted directly by data.
 """
 
-from typing import List, Tuple
+from typing import List, Tuple, Optional
 import numpy as np
 
 from core.data_signature import DataSignature
 from core.artistic_mapper import VisualParameters
+from core.generator_config import (
+    GeneratorConfig,
+    GeneratorOutput,
+    canvas_to_output,
+    config_to_visual_parameters,
+)
 from rendering.canvas import Canvas
 from .base_generator import BaseArtGenerator
 
@@ -131,3 +137,114 @@ class LandscapeGenerator(BaseArtGenerator):
         canvas.apply_vignette(strength=params.vignette_strength)
 
         return canvas
+
+    # ------------------------------------------------------------------ height map
+    def compute_height_map(
+        self,
+        signature: DataSignature,
+        params: VisualParameters,
+        width: int,
+        height: int,
+    ) -> np.ndarray:
+        """
+        Compute a genuine per-pixel elevation field from the generator's own
+        ridge terrain math.
+
+        The height map is built by evaluating the same layered ridge function
+        that ``generate`` uses to draw the mountains, sampled over a regular
+        pixel grid. It is NOT derived from image brightness: two pixels with
+        identical colour but at different mountain positions can have different
+        elevation values.
+
+        Returns
+        -------
+        np.ndarray
+            Float32 array of shape ``(height, width)`` with values in
+            ``[0.0, 1.0]``. 0.0 = sky (no terrain) or base level; higher values
+            = taller mountain terrain at that pixel column.
+        """
+        rng = np.random.default_rng(params.seed)
+        series = signature.primary_series
+        series_len = len(series)
+        num_layers = int(np.clip(5 + params.complexity * 4, 5, 9))
+        horizon_y = 0.58 + (signature.mean - 0.5) * 0.12
+
+        # For each x column, track the topmost terrain surface (smallest y =
+        # highest up in the image) and the elevation of that surface.
+        surface_y = np.ones(width, dtype=np.float64)
+        terrain_elev = np.zeros(width, dtype=np.float64)
+
+        x_vals = np.linspace(0.0, 1.0, width)
+
+        for layer_idx in range(num_layers):
+            depth = layer_idx / float(num_layers - 1)
+            base_y = horizon_y + depth * (0.95 - horizon_y)
+            amplitude = (0.04 + depth * 0.14) * (0.8 + params.turbulence * 0.6)
+
+            harmonics = 3.0 + layer_idx * 2.5 + signature.periodicity * 5.0
+            phase_shift = rng.uniform(0, 10)
+
+            for i, x in enumerate(x_vals):
+                norm_x = np.clip(x, 0.0, 1.0)
+                s_idx = int(norm_x * (series_len - 1))
+                data_val = series[s_idx]
+
+                noise1 = np.sin(x * harmonics * np.pi + phase_shift)
+                noise2 = 0.5 * np.sin(x * harmonics * 2.2 * np.pi + phase_shift * 1.5)
+                noise3 = 0.25 * np.sin(x * harmonics * 4.7 * np.pi)
+
+                elev = (noise1 + noise2 + noise3) / 1.75
+                elev_norm = float(elev * 0.5 + 0.5)  # normalise to [0, 1]
+
+                y = base_y - elev_norm * amplitude - (data_val - 0.5) * 0.06
+
+                # Visible surface = topmost ridge across all layers at this x.
+                if y < surface_y[i]:
+                    surface_y[i] = y
+                    terrain_elev[i] = elev_norm
+
+        # Rasterise: pixels at or below the terrain surface are ground;
+        # pixels above the surface (sky) are 0.0.
+        height_map = np.zeros((height, width), dtype=np.float32)
+        for px in range(width):
+            surface_px = int(np.clip(surface_y[px] * height, 0, height - 1))
+            if surface_px < height:
+                height_map[surface_px:height, px] = terrain_elev[px]
+
+        return height_map
+
+    def generate_with_config(
+        self,
+        config: GeneratorConfig,
+        signature: DataSignature,
+        height_map: Optional[np.ndarray] = None,
+        segment_id_map: Optional[np.ndarray] = None,
+    ) -> GeneratorOutput:
+        """
+        Generate a landscape with a genuine, data-driven height map.
+
+        The height map is computed from the ridge terrain field (see
+        :meth:`compute_height_map`), not from image brightness.
+        """
+        if height_map is None:
+            height_map = self.compute_height_map(
+                signature,
+                config_to_visual_parameters(config, signature),
+                config.width,
+                config.height,
+            )
+
+        params = config_to_visual_parameters(config, signature)
+        canvas = self.generate(
+            signature,
+            params,
+            width=config.width,
+            height=config.height,
+        )
+        return canvas_to_output(
+            canvas,
+            config=config,
+            signature=signature,
+            height_map=height_map,
+            segment_id_map=None,
+        )

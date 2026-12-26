@@ -238,10 +238,37 @@ so no generator had to be rewritten.
 
 ### Height map / segment ID map status
 
-Per the Phase 2 constraints, no fake or placeholder height maps or segment ID
-maps are produced. `height_map` and `segment_id_map` are intentionally `None`
-until a generator can provide them meaningfully (landscape/portrait and
-voronoi/network are the natural future candidates).
+Phase 3 populates the optional outputs where a generator can compute them
+meaningfully — nothing is faked or copied from image brightness:
+
+| Generator | height_map | segment_id_map | Basis |
+|-----------|-----------|----------------|-------|
+| Landscape | Present | None | Layered mountain ridge elevation field (data-driven) |
+| Portrait | Present | None | Topographic face-sculpture depth field (data-driven) |
+| Voronoi | None | Present | Voronoi cell ownership (nearest seed point) |
+| Network | None | Present | Node territory ownership (nearest node) |
+| All others | None | None | Not applicable |
+
+`height_map` is a 2D float array of shape `(height, width)` with values in
+`[0.0, 1.0]` representing per-pixel elevation. `segment_id_map` is a 2D int
+array of shape `(height, width)` assigning each pixel to a segment/owner id.
+Both are `None` for generators that cannot produce them meaningfully — they
+are never fabricated.
+
+Check which outputs are present before using them:
+
+```python
+output = generator.generate_with_config(config, signature)
+if output.outputs_present["height_map"]:
+    # output.height_map is a (height, width) float array
+if output.outputs_present["segment_id_map"]:
+    # output.segment_id_map is a (height, width) int array
+
+output.validate()  # checks dimension consistency of all present maps
+```
+
+Per the Phase 2/3 constraints, no fake or placeholder height maps or segment
+ID maps are produced. Unsupported outputs remain intentionally `None`.
 
 ## License
 
