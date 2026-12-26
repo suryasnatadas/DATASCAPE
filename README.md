@@ -270,6 +270,103 @@ output.validate()  # checks dimension consistency of all present maps
 Per the Phase 2/3 constraints, no fake or placeholder height maps or segment
 ID maps are produced. Unsupported outputs remain intentionally `None`.
 
+## Phase 4 — Art DNA Recipe System
+
+DATASCAPE can now record an **Art DNA Recipe** alongside each artwork: a JSON
+sidecar that explains *why* the artwork looks the way it does, by listing every
+data-to-visual mapping decision made during generation.
+
+### What a recipe records
+
+Each recipe entry captures one mapping decision made by `ArtisticMapper`:
+
+| Field | Meaning |
+|-------|---------|
+| source feature | e.g. `"volatility"`, `"entropy"`, `"periodicity"`, `"category"` |
+| actual value | the real value read from the `DataSignature` |
+| mapping rule | the formula / heuristic applied (e.g. `"clip(volatility * 0.75 + variance * 0.5, 0.05, 0.95)"`) |
+| target parameter | e.g. `"turbulence"`, `"density"`, `"palette"` |
+| resulting value | the value actually used for rendering |
+| source segment | human-readable segment reference where available |
+| source positions | original row/token positions traced back to source data |
+
+### Example recipe JSON
+
+```json
+{
+  "recipe_id": "a1b2c3d4",
+  "generator_type": "flow_field",
+  "generator_name": "Vector Flow Field",
+  "seed": 42,
+  "canvas_width": 1200,
+  "canvas_height": 1200,
+  "entries": [
+    {
+      "source_feature": "volatility",
+      "actual_value": 0.73,
+      "mapping_rule": "clip(volatility * 0.75 + variance * 0.5, 0.05, 0.95)",
+      "target_parameter": "turbulence",
+      "resulting_value": 0.68,
+      "source_segment": "Close column",
+      "source_positions": [0, 1, 2, ...]
+    }
+  ],
+  "config_hash": "7f8a9c2d",
+  "outputs_present": {
+    "colour_image": true,
+    "height_map": false,
+    "segment_id_map": false,
+    "metadata": true
+  }
+}
+```
+
+### How recipes are produced
+
+Decisions are captured **as they are made** inside `ArtisticMapper.map_to_visuals()`
+via an optional `RecipeCollector` — never reconstructed or approximated after
+generation. `BaseArtGenerator.generate_with_config()` builds a collector,
+wires it through parameter translation, and attaches the resulting
+`ArtDNARecipe` to `GeneratorOutput.metadata.recipe`.
+
+```python
+from core.generator_config import GeneratorConfig
+from core.art_dna_recipe import save_recipe
+from generators.flow_field import FlowFieldGenerator
+
+config = GeneratorConfig(seed=42, width=1200, height=1200)
+output = generator.generate_with_config(config, signature)
+
+recipe = output.metadata.recipe
+if recipe is not None:
+    save_recipe(recipe, "outputs/my_artwork.recipe.json")
+```
+
+The recipe is a **standalone JSON sidecar file**, saved independently of the PNG
+(e.g. next to the gallery image). It is not embedded in PNG chunks and does not
+change the PNG format.
+
+### Recipe ID and reproducibility
+
+`recipe_id` is a deterministic SHA-256-derived hash binding the
+`GeneratorConfig`, seed, and all mapping decisions. The same config + seed +
+data signature always produces the same `recipe_id` and identical entries, so a
+recipe is a faithful, reproducible record of the mapping decisions behind an
+artwork.
+
+### Extensibility
+
+`ArtDNARecipe.generator_specific` is a free-form dict reserved for future
+per-generator decisions (e.g. Voronoi seed placement, network node layout)
+without requiring a redesign of the recipe model.
+
+### What is NOT included in Phase 4
+
+The Gallery / Studio recipe inspector and interactive source-data highlighting
+are **not implemented in Phase 4**. Those UI features are planned for a later
+phase. Phase 4 covers the recipe engine, deterministic IDs, JSON serialization,
+saving/loading, and pipeline integration only.
+
 ## License
 
 Internal project — no external AI models or services are used.

@@ -9,6 +9,7 @@ import numpy as np
 
 from .data_signature import DataSignature
 from rendering.color_palette import ColorPalette, PaletteManager
+from core.art_dna_recipe import RecipeCollector, RecipeEntry
 
 
 @dataclass
@@ -54,7 +55,8 @@ class ArtisticMapper:
         signature: DataSignature,
         palette_choice: str = "auto",
         seed: Optional[int] = None,
-        overrides: Optional[Dict[str, Any]] = None
+        overrides: Optional[Dict[str, Any]] = None,
+        recipe_collector: Optional[RecipeCollector] = None,
     ) -> VisualParameters:
         """
         Derive full VisualParameters from a DataSignature with optional overrides.
@@ -62,23 +64,77 @@ class ArtisticMapper:
         Category-aware: when signature.category is set, the mapper selects
         category-appropriate palettes and parameter ranges so different input
         categories produce visually distinct artwork.
+
+        Parameters
+        ----------
+        recipe_collector:
+            Optional :class:`core.art_dna_recipe.RecipeCollector`. When provided,
+            every data-to-visual mapping decision made here is recorded as a
+            :class:`~core.art_dna_recipe.RecipeEntry` as it is computed
+            (never reconstructed after generation).
         """
         overrides = overrides or {}
         rng_seed = seed if seed is not None else 42
         category = signature.category
 
+        def collect(
+            source_feature: str,
+            actual_value: Any,
+            mapping_rule: str,
+            target_parameter: str,
+            resulting_value: Any,
+            source_segment: Optional[str] = None,
+        ) -> None:
+            if recipe_collector is not None:
+                positions = signature.source_positions.get(source_feature, [])
+                recipe_collector.add_entry(
+                    source_feature=source_feature,
+                    actual_value=actual_value,
+                    mapping_rule=mapping_rule,
+                    target_parameter=target_parameter,
+                    resulting_value=resulting_value,
+                    source_segment=source_segment,
+                    source_positions=list(positions),
+                )
+
         # 1. Palette Selection (category-aware auto)
         if palette_choice == "auto":
             palette = cls._select_automatic_palette(signature, category=category)
+            collect(
+                "palette_choice",
+                palette_choice,
+                f"category={category!r} auto-palette heuristic",
+                "palette",
+                palette.name,
+                source_segment="n/a (category-level mapping)",
+            )
         elif palette_choice == "data_procedural":
             palette = PaletteManager.create_data_driven_palette(
                 mean=signature.mean,
                 variance=signature.variance,
                 volatility=signature.volatility,
-                correlation=signature.correlation_strength
+                correlation=signature.correlation_strength,
+            )
+            collect(
+                "signature_metrics",
+                f"mean={signature.mean}, variance={signature.variance}, "
+                f"volatility={signature.volatility}, "
+                f"correlation={signature.correlation_strength}",
+                "data_procedural palette synthesis",
+                "palette",
+                palette.name,
+                source_segment="n/a (aggregate metric)",
             )
         else:
             palette = PaletteManager.get(palette_choice)
+            collect(
+                "palette_choice",
+                palette_choice,
+                f"explicit named palette '{palette_choice}'",
+                "palette",
+                palette.name,
+                source_segment="n/a (user-specified palette)",
+            )
 
         # 2. Density mapping: driven by entropy (information richness) and row volume
         base_density = int(800 + signature.entropy * 3200)
@@ -86,10 +142,24 @@ class ArtisticMapper:
         # Category-appropriate density ranges
         if category == "text_conversations":
             base_density = int(np.clip(400 + signature.entropy * 2400, 300, 2000))
+            density_rule = "400 + entropy * 2400 (text range 300-2000)"
         elif category == "networks_relationships":
             base_density = int(np.clip(600 + signature.correlation_strength * 2000, 400, 3000))
+            density_rule = "600 + correlation_strength * 2000 (network range 400-3000)"
         elif category == "financial_market":
             base_density = int(np.clip(700 + signature.volatility * 2600, 500, 4000))
+            density_rule = "700 + volatility * 2600 (financial range 500-4000)"
+        else:
+            density_rule = "800 + entropy * 3200 (default range)"
+
+        collect(
+            "entropy",
+            signature.entropy,
+            density_rule,
+            "density",
+            base_density,
+            source_segment="n/a (aggregate metric)",
+        )
 
         # 3. Turbulence: driven by volatility and variance
         turbulence = float(np.clip(signature.volatility * 0.75 + signature.variance * 0.5, 0.05, 0.95))
@@ -97,14 +167,43 @@ class ArtisticMapper:
         # Category-specific turbulence tweaks
         if category == "weather_environmental":
             turbulence = float(np.clip(turbulence * 0.85 + signature.entropy * 0.15, 0.05, 0.95))
+            turbulence_rule = "clip(volatility*0.75 + variance*0.5, 0.05, 0.95), then weather tweak"
         elif category == "text_conversations":
             turbulence = float(np.clip(turbulence * 0.6, 0.05, 0.7))  # text stays more ordered
+            turbulence_rule = "clip(volatility*0.75 + variance*0.5, 0.05, 0.95), then text tweak"
+        else:
+            turbulence_rule = "clip(volatility * 0.75 + variance * 0.5, 0.05, 0.95)"
+
+        collect(
+            "volatility",
+            signature.volatility,
+            turbulence_rule,
+            "turbulence",
+            turbulence,
+            source_segment="n/a (aggregate metric)",
+        )
 
         # 4. Stroke width: inversely related to density
         line_width = float(np.clip(3.5 / (1.0 + base_density / 1200.0) + signature.sparsity * 1.5, 0.5, 6.0))
+        collect(
+            "density",
+            base_density,
+            "3.5 / (1 + density/1200) + sparsity * 1.5, clipped to [0.5, 6.0]",
+            "line_width",
+            line_width,
+            source_segment="n/a (aggregate metric)",
+        )
 
         # 5. Alpha (opacity)
         alpha = float(np.clip(25.0 / np.sqrt(max(base_density, 100)), 0.03, 0.45))
+        collect(
+            "density",
+            base_density,
+            "25 / sqrt(max(density, 100)), clipped to [0.03, 0.45]",
+            "alpha",
+            alpha,
+            source_segment="n/a (aggregate metric)",
+        )
 
         # 6. Symmetry: mapped directly to periodicity
         p = signature.periodicity
@@ -118,12 +217,36 @@ class ArtisticMapper:
             symmetry_folds = 2
         else:
             symmetry_folds = 1
+        collect(
+            "periodicity",
+            signature.periodicity,
+            f"periodicity={p} => {symmetry_folds} fold(s)",
+            "symmetry_folds",
+            symmetry_folds,
+            source_segment="n/a (aggregate metric)",
+        )
 
         # 7. Complexity: driven by skewness and kurtosis
         complexity = float(np.clip(0.3 + signature.kurtosis * 0.4 + abs(signature.skewness) * 0.3, 0.1, 0.95))
+        collect(
+            "kurtosis",
+            signature.kurtosis,
+            "0.3 + kurtosis * 0.4 + abs(skewness) * 0.3, clipped to [0.1, 0.95]",
+            "complexity",
+            complexity,
+            source_segment="n/a (aggregate metric)",
+        )
 
         # 8. Step size for numerical integration
         step_size = float(np.clip(0.003 + (1.0 - turbulence) * 0.015, 0.002, 0.03))
+        collect(
+            "turbulence",
+            turbulence,
+            "0.003 + (1 - turbulence) * 0.015, clipped to [0.002, 0.03]",
+            "step_size",
+            step_size,
+            source_segment="n/a (derived from turbulence)",
+        )
 
         # Build default parameters
         params = VisualParameters(
@@ -142,15 +265,31 @@ class ArtisticMapper:
             custom_settings={}
         )
 
-        # Apply any explicit user overrides
+        # Apply any explicit user overrides (these are user decisions, record them too)
         for k, v in overrides.items():
             if hasattr(params, k):
                 if k == "palette" and isinstance(v, str):
                     setattr(params, k, PaletteManager.get(v))
                 else:
                     setattr(params, k, v)
+                collect(
+                    f"user_override:{k}",
+                    v,
+                    f"explicit user override set {k}={v}",
+                    k,
+                    getattr(params, k),
+                    source_segment="n/a (user override)",
+                )
             else:
                 params.custom_settings[k] = v
+                collect(
+                    f"user_override:{k}",
+                    v,
+                    f"explicit user override stored in custom_settings[{k}]={v}",
+                    "custom_settings",
+                    v,
+                    source_segment="n/a (user override)",
+                )
 
         return params
 

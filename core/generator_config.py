@@ -66,6 +66,7 @@ from PIL import Image
 from core.artistic_mapper import ArtisticMapper, VisualParameters
 from core.data_signature import DataSignature
 from rendering.color_palette import ColorPalette, PaletteManager
+from core.art_dna_recipe import ArtDNARecipe, RecipeCollector
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +264,7 @@ class GeneratorMetadata:
     config_hash: str
     generated_at: str
     outputs: Dict[str, bool]
+    recipe: Optional["ArtDNARecipe"] = None
 
 
 @dataclass
@@ -356,12 +358,20 @@ class GeneratorOutput:
 def config_to_visual_parameters(
     config: GeneratorConfig,
     signature: DataSignature,
+    recipe_collector: Optional["RecipeCollector"] = None,
 ) -> VisualParameters:
     """Build :class:`core.artistic_mapper.VisualParameters` from a config.
 
     This is the single place where configuration is translated into the
     rendering parameters consumed by generators, so configuration logic is
     not duplicated across generators.
+
+    Parameters
+    ----------
+    recipe_collector:
+        Optional :class:`core.art_dna_recipe.RecipeCollector`. When provided,
+        every data-to-visual mapping decision made by ArtisticMapper is
+        recorded as it is computed (never reconstructed after generation).
     """
     overrides: Dict[str, Any] = {
         "texture_grain": float(config.texture_grain),
@@ -374,6 +384,7 @@ def config_to_visual_parameters(
         palette_choice=config.palette_choice,
         seed=config.seed,
         overrides=overrides,
+        recipe_collector=recipe_collector,
     )
 
 
@@ -383,6 +394,7 @@ def canvas_to_output(
     signature: DataSignature,
     height_map: Optional[np.ndarray] = None,
     segment_id_map: Optional[np.ndarray] = None,
+    recipe: Optional[ArtDNARecipe] = None,
 ) -> GeneratorOutput:
     """Wrap a rendered :class:`~rendering.canvas.Canvas` in a :class:`GeneratorOutput`.
 
@@ -409,6 +421,7 @@ def canvas_to_output(
             "segment_id_map": segment_id_map is not None,
             "metadata": True,
         },
+        recipe=recipe,
     )
 
     output = GeneratorOutput(

@@ -17,6 +17,7 @@ from core.generator_config import (
     canvas_to_output,
     config_to_visual_parameters,
 )
+from core.art_dna_recipe import ArtDNARecipe, RecipeCollector
 
 
 class BaseArtGenerator(ABC):
@@ -63,6 +64,7 @@ class BaseArtGenerator(ABC):
         signature: DataSignature,
         height_map: Optional[np.ndarray] = None,
         segment_id_map: Optional[np.ndarray] = None,
+        recipe: Optional[ArtDNARecipe] = None,
     ) -> GeneratorOutput:
         """
         Generate artwork from a single unified :class:`GeneratorConfig`.
@@ -94,26 +96,47 @@ class BaseArtGenerator(ABC):
         segment_id_map:
             Optional 2D integer array of shape ``(height, width)`` assigning each
             pixel to a segment/owner id. ``None`` by default.
+        recipe:
+            Optional :class:`core.art_dna_recipe.ArtDNARecipe` describing the
+            data-to-visual mapping decisions behind this artwork. If not
+            supplied, one is built automatically from the mapping decisions
+            made during parameter translation.
 
         Returns
         -------
         GeneratorOutput
             Colour image (always), generation metadata (always), plus any
-            height map / segment id map supplied by the subclass.
+            height map / segment id map supplied by the subclass, and the
+            attached Art DNA recipe (if any).
         """
-        params = config_to_visual_parameters(config, signature)
+        collector = RecipeCollector()
+        params = config_to_visual_parameters(
+            config, signature, recipe_collector=collector
+        )
         canvas = self.generate(
             signature,
             params,
             width=config.width,
             height=config.height,
         )
+        if recipe is None:
+            recipe = collector.build_recipe(
+                config,
+                signature,
+                outputs_present={
+                    "colour_image": True,
+                    "height_map": height_map is not None,
+                    "segment_id_map": segment_id_map is not None,
+                    "metadata": True,
+                },
+            )
         return canvas_to_output(
             canvas,
             config=config,
             signature=signature,
             height_map=height_map,
             segment_id_map=segment_id_map,
+            recipe=recipe,
         )
 
     @staticmethod
