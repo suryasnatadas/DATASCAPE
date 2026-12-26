@@ -17,6 +17,7 @@ from ui.styles import apply_studio_styling
 from ui.home import render_home_page
 from ui.studio import render_studio_page
 from ui.gallery import render_gallery_page
+from ui.inspector import render_inspector_page
 
 
 def main():
@@ -35,7 +36,7 @@ def main():
             unsafe_allow_html=True
         )
 
-        nav_options = ["Home / Exhibition", "Art Studio", "Gallery"]
+        nav_options = ["Home / Exhibition", "Art Studio", "Art DNA Inspector", "Gallery"]
         current_nav = st.session_state.get("nav_section", "Home / Exhibition")
         if current_nav not in nav_options:
             current_nav = "Home / Exhibition"
@@ -68,6 +69,8 @@ def main():
         render_home_page()
     elif selected_page == "Art Studio":
         render_studio_page()
+    elif selected_page == "Art DNA Inspector":
+        render_inspector_page()
     elif selected_page == "Gallery":
         render_gallery_page()
 
