@@ -367,6 +367,77 @@ are **not implemented in Phase 4**. Those UI features are planned for a later
 phase. Phase 4 covers the recipe engine, deterministic IDs, JSON serialization,
 saving/loading, and pipeline integration only.
 
+## Phase 5 — NumPy Relief Shading
+
+DATASCAPE can now apply **relief shading** to artwork that has a height map,
+giving it a realistic 3D depth appearance through lighting, surface normals,
+highlights and shadows. The shaded result is a new image — the original
+artwork, height map and segment ID map are never modified.
+
+### How it works
+
+For each pixel the shading engine (pure NumPy):
+
+1. Computes the surface slope (gradient) from the height map.
+2. Derives a unit surface normal — which way the surface faces at that pixel.
+3. Compares each normal to a configurable light direction to produce diffuse
+   lighting (Lambertian) and an optional specular highlight (Blinn-Phong).
+4. Adds a constant ambient light so shadows are never pure black.
+5. Multiplies the original artwork's colours by the per-pixel shading factor.
+
+The output is a new PIL RGB image of the same size as the source, with uint8
+pixels in `[0, 255]`.
+
+### Usage
+
+```python
+from core.generator_config import GeneratorConfig
+from generators.landscape_generator import LandscapeGenerator
+from rendering.relief_shading import apply_relief_shading, ReliefShadingConfig
+
+config = GeneratorConfig(
+    generator_type="landscape",
+    generator_name="Landscape",
+    width=1200,
+    height=1200,
+    seed=42,
+)
+output = LandscapeGenerator().generate_with_config(config, signature)
+
+# Shade using the generator's genuine height map.
+shaded = apply_relief_shading(
+    output.colour_image,
+    output.height_map,
+    config=ReliefShadingConfig(
+        light_direction=(1.0, -1.0, 1.0),  # light from upper-left
+        intensity=1.0,
+        ambient=0.3,
+        shading_strength=1.0,
+    ),
+)
+shaded.save("outputs/my_artwork_shaded.png")
+```
+
+### Behaviour guarantees
+
+* **Original preserved:** `apply_relief_shading` returns a new image; the
+  input colour image and height map are never mutated.
+* **Missing height map:** generators without a height map (Voronoi, Network,
+  and all abstract generators) yield a uniformly lit copy of the original —
+  no crash, no fabricated shading.
+* **Invalid height maps:** NaN, infinity, non-2-D or wrongly-shaped height
+  maps are sanitized or resized safely rather than raising.
+* **Flat height maps:** produce a valid, uniformly lit result.
+* **Deterministic:** same inputs and configuration always produce identical
+  output — no random numbers are used.
+* **Segment IDs untouched:** Voronoi and Network segment ID maps keep their
+  dimensions and values; shading never corrupts segment ownership.
+* **No new dependencies:** shading uses NumPy only, already a project
+  dependency.
+* **No 3D mesh export:** Phase 5 is purely 2D relief shading. PyVista 3D
+  meshes, GLB/STL export and interactive viewing are planned for a later
+  phase.
+
 ## License
 
 Internal project — no external AI models or services are used.
