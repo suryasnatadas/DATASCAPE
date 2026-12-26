@@ -41,6 +41,14 @@ from rendering.mesh_generator import pyvista_available, mesh_info
 
 MAX_VIEWER_POINTS = 256 * 256  # 65,536 points — browser responsiveness cap
 
+# Keys Plotly / streamlit-plotly-events may use for a selected point index.
+_SELECTION_INDEX_KEYS = ("point_index", "pointIndex", "index")
+
+# Reference level labels for source-reference mapping.
+REF_REGION = "region"
+REF_ROW = "row"
+REF_UNAVAILABLE = "unavailable"
+
 
 # ---------------------------------------------------------------------------
 # Mesh -> Plotly conversion
@@ -75,6 +83,217 @@ def _parse_triangle_faces(
 
     return i_arr, j_arr, k_arr
 
+
+# ---------------------------------------------------------------------------
+# Selection parsing (Milestone 2)
+# ---------------------------------------------------------------------------
+
+def parse_selection_point_index(selection: Optional[Dict[str, Any]]) -> Optional[int]:
+    """Extract a single selected point index from a selection / click payload.
+
+    Plotly selection payloads vary by capture path:
+    * ``streamlit-plotly-events`` returns a dict with ``point_index`` / ``pointIndex``.
+    * Streamlit's native ``on_select`` returns ``{"selection": {"points": [...]}}``
+      where each point entry may carry an ``index`` or ``point_index``.
+
+    Returns ``None`` for empty or unparseable selections. Only the first selected
+    point is used; multi-point selection is not supported by Mesh3d.
+    """
+    if not selection:
+        return None
+
+    # streamlit-plotly-events style: flat dict with an index key.
+    for key in _SELECTION_INDEX_KEYS:
+        if key in selection and selection[key] is not None:
+            try:
+                return int(selection[key])
+            except (TypeError, ValueError):
+                return None
+
+    # Streamlit native on_select style: {"selection": {"points": [{"index": N}, ...]}}
+    try:
+        points = selection.get("selection", {}).get("points", [])
+    except AttributeError:
+        points = []
+    if isinstance(points, list) and points:
+        first = points[0]
+        if isinstance(first, dict):
+            for key in _SELECTION_INDEX_KEYS:
+                if key in first and first[key] is not None:
+                    try:
+                        return int(first[key])
+                    except (TypeError, ValueError):
+                        return None
+
+    return None
+
+
+def resolve_segment_ids(
+    mesh: Any, point_indices: Optional[Tuple[int, ...]] = None
+) -> Dict[str, Any]:
+    """Resolve SegmentID values for selected mesh vertices.
+
+    Parameters
+    ----------
+    mesh:
+        PyVista mesh, optionally carrying ``point_data["SegmentID"]``.
+    point_indices:
+        Vertex indices to look up. If omitted, all indices are resolved.
+
+    Returns
+    -------
+    dict
+        ``{"present": bool, "count": int, "resolved": {index: segment_id},
+        "unique": [sorted unique ids], "error": str or None}``.
+        ``present`` is False when the mesh has no SegmentID array.
+    """
+    result: Dict[str, Any] = {
+        "present": False,
+        "count": 0,
+        "resolved": {},
+        "unique": [],
+        "error": None,
+    }
+
+    if mesh is None:
+        result["error"] = "mesh is None"
+        return result
+
+    try:
+        segment_array = mesh.point_data["SegmentID"]
+    except (KeyError, TypeError, AttributeError):
+        result["error"] = "no SegmentID array on mesh"
+        return result
+
+    if segment_array is None:
+        result["error"] = "SegmentID array is None"
+        return result
+
+    try:
+        ids = np.asarray(segment_array).reshape(-1)
+    except Exception as exc:  # pragma: no cover - defensive
+        result["error"] = f"could not read SegmentID array: {exc}"
+        return result
+
+    n_points = int(mesh.n_points)
+
+    if point_indices is None:
+        indices = range(n_points)
+    else:
+        indices = [i for i in point_indices if 0 <= i < n_points]
+
+    resolved: Dict[str, int] = {}
+    unique: set = set()
+    for idx in indices:
+        try:
+            sid = int(ids[idx])
+        except (IndexError, ValueError, TypeError):
+            continue
+        resolved[str(idx)] = sid
+        unique.add(sid)
+
+    result["present"] = True
+    result["count"] = len(resolved)
+    result["resolved"] = resolved
+    result["unique"] = sorted(unique)
+    return result
+
+
+def map_source_references(
+    scene: Optional[Dict[str, Any]],
+    segment_id: Optional[int],
+) -> Dict[str, Any]:
+    """Map a segment ID to source-reference information from the scene.
+
+    Uses only existing traceability data — never invents row-level references.
+    Distinguishes region-level references (always present when available) from
+    row-level references (only present when the signature actually carries them).
+
+    Parameters
+    ----------
+    scene:
+        Scene dict from :func:`rendering.mesh_generator.build_3d_scene`. May
+        contain ``recipe_id``, ``generator_type``, ``seed`` and a
+        ``signature_summary`` carrying ``segment_refs`` / ``source_positions``.
+    segment_id:
+        The resolved segment ID, or ``None`` when unavailable.
+
+    Returns
+    -------
+    dict
+        ``{"segment_id": int|None, "level": str, "references": [...],
+        "unavailable": bool, "note": str}`` where ``level`` is one of
+        ``"region"``, ``"row"``, or ``"unavailable"``.
+    """
+    unavailable: Dict[str, Any] = {
+        "segment_id": segment_id,
+        "level": REF_UNAVAILABLE,
+        "references": [],
+        "unavailable": True,
+        "note": "no source-reference information available",
+    }
+
+    if scene is None:
+        return unavailable
+
+    recipe_id = scene.get("recipe_id")
+    signature_summary = scene.get("signature_summary") or {}
+    segment_refs = signature_summary.get("segment_refs") or {}
+    source_positions = signature_summary.get("source_positions") or {}
+
+    # Gather region-level references from the recipe / signature.
+    region_refs: list = []
+    for series_name, ref in segment_refs.items():
+        region_refs.append(
+            {
+                "series": series_name,
+                "reference": ref,
+                "type": REF_REGION,
+            }
+        )
+
+    # Gather row-level references only where positions actually exist.
+    row_refs: list = []
+    for series_name, positions in source_positions.items():
+        if not positions:
+            continue
+        row_refs.append(
+            {
+                "series": series_name,
+                "positions": list(positions),
+                "count": len(positions),
+                "type": REF_ROW,
+            }
+        )
+
+    references = region_refs + row_refs
+
+    if not references:
+        return {
+            **unavailable,
+            "note": "mesh has SegmentIDs but the scene carries no source references",
+        }
+
+    level = REF_ROW if row_refs else REF_REGION
+    note = (
+        f"segment {segment_id} maps to {len(region_refs)} region-level "
+        f"reference(s)" if not row_refs else
+        f"segment {segment_id} maps to {len(row_refs)} row-level reference(s)"
+    )
+
+    return {
+        "segment_id": segment_id,
+        "level": level,
+        "references": references,
+        "unavailable": False,
+        "note": note,
+        "recipe_id": recipe_id,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mesh -> Plotly conversion
+# ---------------------------------------------------------------------------
 
 def mesh_to_plotly_figure(
     mesh: Any,
@@ -299,16 +518,93 @@ def render_3d_viewer(
     if cap_parts:
         st.caption(" · ".join(cap_parts))
 
-    # Try click capture via the optional streamlit-plotly-events dependency.
-    # Hover tooltips work without it; click capture is a Milestone 2 feature.
+    # Build the inspection result, populated when a selection is made.
+    inspection: Dict[str, Any] = {
+        "selection": None,
+        "point_index": None,
+        "segment_ids": None,
+        "source_references": None,
+    }
+
+    # Prefer Streamlit's native Plotly selection (st.plotly_chart on_select).
+    # Fall back to the optional streamlit-plotly-events package, then to a
+    # plain chart with hover-only interaction.
+    selection = _render_with_selection(st, fig, key)
+    if selection is not None:
+        inspection["selection"] = selection
+        point_index = parse_selection_point_index(selection)
+        inspection["point_index"] = point_index
+
+        if point_index is not None:
+            seg = resolve_segment_ids(target_mesh, (point_index,))
+            inspection["segment_ids"] = seg
+            if seg.get("present") and seg.get("resolved"):
+                first_sid = next(iter(seg["resolved"].values()))
+                inspection["source_references"] = map_source_references(
+                    scene, first_sid
+                )
+            else:
+                inspection["source_references"] = map_source_references(
+                    scene, None
+                )
+        return inspection
+
+    return None
+
+
+def _render_with_selection(
+    st: Any, fig: go.Figure, key: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """Render the figure and capture selection if supported.
+
+    Exactly one rendering path is taken per call to avoid double-rendering:
+
+    1. Streamlit native ``st.plotly_chart(on_select=...)`` (Streamlit 1.36+).
+    2. Optional ``streamlit-plotly-events`` package.
+    3. Plain ``st.plotly_chart`` (hover only, no selection).
+
+    Returns the raw selection payload when a selection occurred, otherwise
+    ``None``.
+    """
+    # --- Path 1: Streamlit native on_select --------------------------------
+    try:
+        import inspect as _inspect
+
+        sig = _inspect.signature(st.plotly_chart)
+        if "on_select" in sig.parameters:
+            event = st.plotly_chart(
+                fig,
+                use_container_width=True,
+                key=key,
+                on_select="rerun",
+                selection_mode="points",
+            )
+            # Streamlit 1.36+ returns a PlotlyState with .selection
+            selection = getattr(event, "selection", None)
+            if selection is None and isinstance(event, dict):
+                selection = event.get("selection")
+            if selection:
+                return selection
+            # Path 1 was used but nothing selected yet: render done, no
+            # selection payload to report. Do not fall through to Path 2/3.
+            return None
+    except Exception:
+        # on_select not supported or failed; fall through to Path 2.
+        pass
+
+    # --- Path 2: streamlit-plotly-events (optional) ------------------------
     try:
         from streamlit_plotly_events import plotly_events  # type: ignore
 
         clicked = plotly_events(fig, key=key, click_event=True, hover_event=False)
         if clicked:
             return clicked[0]
+        # Path 2 was used but nothing clicked: render done, no selection.
+        return None
     except Exception:
-        # Optional dependency not installed — fall back to plain chart.
-        st.plotly_chart(fig, use_container_width=True, key=key)
+        # Optional dependency not installed — fall through to Path 3.
+        pass
 
+    # --- Path 3: plain chart, hover only -----------------------------------
+    st.plotly_chart(fig, use_container_width=True, key=key)
     return None
